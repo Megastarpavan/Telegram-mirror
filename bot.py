@@ -1,4 +1,4 @@
-import os, threading
+import os, re, threading
 from flask import Flask
 from telethon import TelegramClient, events
 from telethon.sessions import StringSession
@@ -21,15 +21,26 @@ SESSION = os.environ.get("STRING_SESSION", "")
 SOURCE = os.environ.get("SOURCE", "")
 DEST = os.environ.get("DEST", "")
 
-print(f"SOURCE: {SOURCE} | DEST: {DEST}")
-
 client = TelegramClient(StringSession(SESSION), API_ID, API_HASH)
 
+def clean_text(text):
+    if not text:
+        return ""
+    # 1. Link hatayo
+    text = re.sub(r'https?://\S+|www\.\S+|t\.me/\S+', '', text)
+    # 2. @username hatayo
+    text = re.sub(r'@\w+', '', text)
+    # 3. Extra khali line hatayo
+    text = re.sub(r'\n\s*\n', '\n\n', text)
+    return text.strip()
+
 def translate_text(text):
+    if not text:
+        return text
     try:
-        if not text:
-            return text
-        return GoogleTranslator(source='auto', target='hi').translate(text)
+        # Pehle Marathi / English / koi bhi bhasha -> Hindi me karo
+        translated = GoogleTranslator(source='auto', target='hi').translate(text)
+        return translated
     except Exception as e:
         print(f"Translate fail: {e}")
         return text
@@ -37,13 +48,20 @@ def translate_text(text):
 @client.on(events.NewMessage(chats=SOURCE))
 async def handler(event):
     try:
-        text = event.raw_text
-        print(f"New msg: {text[:50]}")
-        if text:
-            new_text = translate_text(text)
+        raw = event.raw_text or ""
+        clean = clean_text(raw)
+        print(f"Original: {raw[:80]}")
+        print(f"Cleaned: {clean[:80]}")
+        if clean:
+            new_text = translate_text(clean)
+            print(f"Translated: {new_text[:80]}")
+        else:
+            new_text = ""
+
+        if event.media:
+            await client.send_file(DEST, event.media, caption=new_text)
+        elif new_text:
             await client.send_message(DEST, new_text)
-        elif event.media:
-            await client.send_file(DEST, event.media, caption=translate_text(event.text or ""))
         print("Sent to DEST")
     except Exception as e:
         print(f"Error: {e}")
